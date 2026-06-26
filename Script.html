@@ -1,0 +1,505 @@
+<script>
+  var SESSION = { enrollment: '', name: '', role: '' };
+
+  function showView(id) {
+    var views = document.querySelectorAll('.view');
+    for (var i = 0; i < views.length; i++) views[i].classList.remove('active');
+    document.getElementById(id).classList.add('active');
+    window.scrollTo(0, 0);
+  }
+
+  function showLoading(on) {
+    document.getElementById('loadingOverlay').classList.toggle('hidden', !on);
+  }
+
+  function showLogin(type) {
+    document.getElementById('loginChooser').classList.add('hidden');
+    if (type === 'student') document.getElementById('studentLoginForm').classList.remove('hidden');
+    else document.getElementById('adminLoginForm').classList.remove('hidden');
+  }
+
+  function backToChooser() {
+    document.getElementById('studentLoginForm').classList.add('hidden');
+    document.getElementById('adminLoginForm').classList.add('hidden');
+    document.getElementById('loginChooser').classList.remove('hidden');
+    document.getElementById('stuLoginError').textContent = '';
+    document.getElementById('adminLoginError').textContent = '';
+  }
+  function logout() {
+  SESSION = { enrollment: '', name: '', role: '' };
+  resetStudentForm();
+  document.getElementById('stuEnroll').value = '';
+  document.getElementById('stuPass').value = '';
+  document.getElementById('adminUser').value = '';
+  document.getElementById('adminPass').value = '';
+  document.getElementById('stuLoginError').textContent = '';
+  document.getElementById('adminLoginError').textContent = '';
+  backToChooser();
+  showView('loginView');
+  }
+
+  function backToAdmin() {
+    showView('adminView');
+  }
+
+  function doStudentLogin() {
+    var enroll = document.getElementById('stuEnroll').value.trim();
+    var pass = document.getElementById('stuPass').value.trim();
+    var err = document.getElementById('stuLoginError');
+    err.textContent = '';
+    if (!enroll || !pass) { err.textContent = 'Enter enrollment number and password.'; return; }
+    showLoading(true);
+    google.script.run
+      .withSuccessHandler(function (res) {
+        showLoading(false);
+        if (!res.success) { err.textContent = res.message; return; }
+        SESSION.enrollment = res.enrollment;
+        SESSION.name = res.name;
+        SESSION.role = 'student';
+        document.getElementById('dashEnroll').value = res.enrollment;
+        document.getElementById('dashName').value = res.name || '(name not found)';
+        showView('studentView');
+      })
+      .withFailureHandler(function (e) {
+        showLoading(false);
+        err.textContent = 'Error: ' + e.message;
+      })
+      .validateStudentLogin(enroll, pass);
+  }
+
+  function doAdminLogin() {
+    var user = document.getElementById('adminUser').value.trim();
+    var pass = document.getElementById('adminPass').value.trim();
+    var err = document.getElementById('adminLoginError');
+    err.textContent = '';
+    if (!user || !pass) { err.textContent = 'Enter username and password.'; return; }
+    showLoading(true);
+    google.script.run
+      .withSuccessHandler(function (res) {
+        showLoading(false);
+        if (!res.success) { err.textContent = res.message; return; }
+        SESSION.role = 'admin';
+        showView('adminView');
+        loadAdminDashboard();
+      })
+      .withFailureHandler(function (e) {
+        showLoading(false);
+        err.textContent = 'Error: ' + e.message;
+      })
+      .validateAdminLogin(user, pass);
+  }
+
+  function toggleAtkt() {
+    var val = document.querySelector('input[name="resultStatus"]:checked');
+    var section = document.getElementById('atktSection');
+    if (val && val.value === 'ATKT') section.classList.remove('hidden');
+    else {
+      section.classList.add('hidden');
+      document.getElementById('atktCount').value = '';
+      document.getElementById('atktCards').innerHTML = '';
+    }
+  }
+
+  function buildAtktCards() {
+    var count = parseInt(document.getElementById('atktCount').value, 10) || 0;
+    var wrap = document.getElementById('atktCards');
+    wrap.innerHTML = '';
+    for (var i = 1; i <= count; i++) {
+      var card = document.createElement('div');
+      card.className = 'atkt-card';
+      card.innerHTML =
+        '<div class="atkt-title">ATKT Subject ' + i + '</div>' +
+        '<div class="grid-4">' +
+          '<div class="field"><label>Semester</label>' +
+            '<select id="atktSem' + i + '" onchange="loadAtktSubjects(' + i + ')">' +
+              '<option value="">Select Semester</option>' +
+              '<option>1</option><option>2</option><option>3</option>' +
+              '<option>4</option><option>5</option><option>6</option>' +
+            '</select></div>' +
+          '<div class="field"><label>Subject</label>' +
+            '<select id="atktSub' + i + '"><option value="">Select Subject</option></select></div>' +
+          '<div class="field"><label>Attempts</label>' +
+            '<select id="atktAtt' + i + '" onchange="toggleAttempts(' + i + ')">' +
+              '<option>1</option><option>2</option><option>3</option>' +
+            '</select></div>' +
+          '<div class="field"><label>Original Marks</label>' +
+            '<input type="number" id="atktOrig' + i + '" min="0" step="1"></div>' +
+        '</div>' +
+        '<div class="grid-attempts">' +
+          '<div class="field"><label>Attempt 1 Marks</label>' +
+            '<input type="number" id="atktA1_' + i + '" min="0" step="1"></div>' +
+          '<div class="field hidden" id="att2wrap' + i + '"><label>Attempt 2 Marks</label>' +
+            '<input type="number" id="atktA2_' + i + '" min="0" step="1"></div>' +
+          '<div class="field hidden" id="att3wrap' + i + '"><label>Attempt 3 Marks</label>' +
+            '<input type="number" id="atktA3_' + i + '" min="0" step="1"></div>' +
+        '</div>';
+      wrap.appendChild(card);
+    }
+  }
+
+  function toggleAttempts(i) {
+    var att = parseInt(document.getElementById('atktAtt' + i).value, 10) || 1;
+    document.getElementById('att2wrap' + i).classList.toggle('hidden', att < 2);
+    document.getElementById('att3wrap' + i).classList.toggle('hidden', att < 3);
+  }
+
+  function loadAtktSubjects(i) {
+  var sem = document.getElementById('atktSem' + i).value;
+  var sel = document.getElementById('atktSub' + i);
+  sel.innerHTML = '<option value="">Loading…</option>';
+  if (!sem) { sel.innerHTML = '<option value="">Select Subject</option>'; return; }
+  google.script.run
+    .withSuccessHandler(function (subjects) {
+      sel.innerHTML = '<option value="">Select Subject</option>';
+      for (var k = 0; k < subjects.length; k++) {
+        var label = (subjects[k].code ? subjects[k].code + ' - ' : '') + subjects[k].name;
+        var opt = document.createElement('option');
+        opt.value = label;
+        opt.setAttribute('data-code', subjects[k].code);
+        opt.setAttribute('data-name', subjects[k].name);
+        opt.textContent = label;
+        sel.appendChild(opt);
+      }
+      if (subjects.length === 0) sel.innerHTML = '<option value="">No subjects found</option>';
+    })
+    .withFailureHandler(function () {
+      sel.innerHTML = '<option value="">Error loading subjects</option>';
+    })
+    .getSubjectsBySemester(sem);
+  }
+
+  function getCgpaArray() {
+    var arr = [];
+    for (var i = 1; i <= 6; i++) {
+      var v = document.getElementById('cgpa' + i).value.trim();
+      arr.push(v === '' ? '' : parseFloat(v));
+    }
+    return arr;
+  }
+
+  function collectAtkt() {
+  var count = parseInt(document.getElementById('atktCount').value, 10) || 0;
+  var list = [];
+  for (var i = 1; i <= count; i++) {
+    var subSel = document.getElementById('atktSub' + i);
+    var chosen = subSel.options[subSel.selectedIndex];
+    list.push({
+      semester: document.getElementById('atktSem' + i).value,
+      subjectCode: chosen ? (chosen.getAttribute('data-code') || '') : '',
+      subjectName: chosen ? (chosen.getAttribute('data-name') || '') : '',
+      attempts: document.getElementById('atktAtt' + i).value,
+      original: document.getElementById('atktOrig' + i).value,
+      attempt1: document.getElementById('atktA1_' + i).value,
+      attempt2: document.getElementById('atktA2_' + i) ? document.getElementById('atktA2_' + i).value : '',
+      attempt3: document.getElementById('atktA3_' + i) ? document.getElementById('atktA3_' + i).value : ''
+    });
+  }
+  return list;
+}
+
+  function validateAtkt(list) {
+  for (var i = 0; i < list.length; i++) {
+    var a = list[i];
+    var idx = i + 1;
+    if (!a.semester) return 'ATKT Subject ' + idx + ': select a semester.';
+    if (!a.subjectName && !a.subjectCode) return 'ATKT Subject ' + idx + ': select a subject.';
+    if (a.original === '') return 'ATKT Subject ' + idx + ': enter original marks.';
+    if (a.attempt1 === '') return 'ATKT Subject ' + idx + ': enter Attempt 1 marks.';
+  }
+  return '';
+  }
+
+  function doSubmit() {
+    var session = document.getElementById('dashSession').value;
+    var semester = document.getElementById('dashSemester').value;
+    var statusEl = document.querySelector('input[name="resultStatus"]:checked');
+
+    if (!session) { alert('Please select a Session.'); return; }
+    if (!semester) { alert('Please select a Current Semester.'); return; }
+    if (!statusEl) { alert('Please select a Result Status.'); return; }
+
+    var resultStatus = statusEl.value;
+    var atktList = [];
+    if (resultStatus === 'ATKT') {
+      if (!document.getElementById('atktCount').value) { alert('Select the number of ATKT subjects.'); return; }
+      atktList = collectAtkt();
+      var msg = validateAtkt(atktList);
+      if (msg) { alert(msg); return; }
+    }
+
+    var payload = {
+      enrollment: SESSION.enrollment,
+      name: SESSION.name,
+      session: session,
+      currentSemester: semester,
+      cgpa: getCgpaArray(),
+      resultStatus: resultStatus,
+      atkt: atktList
+    };
+
+    showLoading(true);
+    google.script.run
+      .withSuccessHandler(function (res) {
+        showLoading(false);
+        if (!res.success) { alert(res.message || 'Submission failed.'); return; }
+        renderConfirmation(res);
+      })
+      .withFailureHandler(function (e) {
+        showLoading(false);
+        alert('Error: ' + e.message);
+      })
+      .submitResult(payload);
+  }
+
+  function renderConfirmation(res) {
+    var box = document.getElementById('confirmBox');
+    var cgpaLines = '';
+    for (var i = 0; i < 6; i++) {
+      var v = (res.cgpa[i] === '' || res.cgpa[i] === null || res.cgpa[i] === undefined) ? '—' : res.cgpa[i];
+      cgpaLines += '<li>Sem ' + (i + 1) + ' CGPA: <strong>' + v + '</strong></li>';
+    }
+    box.innerHTML =
+      '<h3>✅ Submission Successful</h3>' +
+      '<ul>' +
+        '<li>Enrollment: <strong>' + res.enrollment + '</strong></li>' +
+        '<li>Name: <strong>' + (res.name || '—') + '</strong></li>' +
+        '<li>Session: <strong>' + res.session + '</strong></li>' +
+        '<li>Current Semester: <strong>' + res.currentSemester + '</strong></li>' +
+        cgpaLines +
+        '<li>Result Status: <strong>' + res.resultStatus + '</strong></li>' +
+        '<li>Active ATKT: <strong>' + res.activeATKT + '</strong> · Total ATKT: <strong>' + res.totalATKT + '</strong></li>' +
+        '<li>Academic Health: <strong>' + res.academicHealth + '</strong></li>' +
+      '</ul>';
+    box.classList.remove('hidden');
+    box.scrollIntoView({ behavior: 'smooth' });
+  }
+
+  function resetStudentForm() {
+    for (var i = 1; i <= 6; i++) document.getElementById('cgpa' + i).value = '';
+    document.getElementById('dashSession').value = '';
+    document.getElementById('dashSemester').value = '';
+    var radios = document.querySelectorAll('input[name="resultStatus"]');
+    for (var r = 0; r < radios.length; r++) radios[r].checked = false;
+    document.getElementById('atktCount').value = '';
+    document.getElementById('atktCards').innerHTML = '';
+    document.getElementById('atktSection').classList.add('hidden');
+    document.getElementById('confirmBox').classList.add('hidden');
+  }
+
+  function loadAdminDashboard() {
+    google.script.run.withSuccessHandler(function (p) {
+      document.getElementById('progressFill').style.width = p.percent + '%';
+      document.getElementById('progressLabel').textContent =
+        p.submitted + ' of ' + p.total + ' students submitted (' + p.percent + '%)';
+    }).getSubmissionProgress();
+
+    google.script.run.withSuccessHandler(function (list) {
+      var wrap = document.getElementById('topperBoard');
+      if (!list || list.length === 0) { wrap.innerHTML = '<p class="hint">No submissions yet.</p>'; return; }
+      wrap.innerHTML = '';
+      for (var i = 0; i < list.length; i++) {
+        var row = document.createElement('div');
+        row.className = 'topper-row';
+        row.innerHTML =
+          '<div class="topper-rank">' + (i + 1) + '</div>' +
+          '<div><div class="topper-name">' + (list[i].name || '—') + '</div>' +
+          '<div class="topper-enroll">' + list[i].enrollment + '</div></div>' +
+          '<div class="topper-avg">' + list[i].avg.toFixed(2) + '</div>';
+        wrap.appendChild(row);
+      }
+    }).getClassToppers();
+  }
+
+  function doSearchStudent() {
+    var enroll = document.getElementById('searchEnroll').value.trim();
+    var err = document.getElementById('searchError');
+    err.textContent = '';
+    if (!enroll) { err.textContent = 'Enter an enrollment number.'; return; }
+    showLoading(true);
+    google.script.run
+      .withSuccessHandler(function (res) {
+        showLoading(false);
+        if (!res.success) { err.textContent = res.message; return; }
+        renderProfile(res);
+        showView('profileView');
+      })
+      .withFailureHandler(function (e) {
+        showLoading(false);
+        err.textContent = 'Error: ' + e.message;
+      })
+      .getStudentProfile(enroll);
+  }
+
+  function renderProfile(p) {
+    var badgeClass = 'badge-' + p.academicHealth;
+    var avgText = (p.avgCGPA === null || p.avgCGPA === undefined) ? '—' : p.avgCGPA.toFixed(2);
+    var sessionText = p.session || '—';
+    var semText = p.currentSemester || '—';
+
+    var cgpaCells = '';
+    for (var i = 0; i < 6; i++) {
+      var v = (p.cgpa[i] === '' || p.cgpa[i] === null || p.cgpa[i] === undefined) ? '—' : p.cgpa[i];
+      cgpaCells += '<div class="cgpa-cell"><div class="v">' + v + '</div><div class="l">Sem ' + (i + 1) + '</div></div>';
+    }
+
+    var recItems = '';
+    for (var r = 0; r < p.recommendations.length; r++) {
+      recItems += '<div class="rec-item">' + p.recommendations[r] + '</div>';
+    }
+
+    var dangerHtml = p.dangerZone
+      ? '<span class="badge danger-badge">⚠️ DANGER ZONE</span>' : '';
+
+    var html =
+      '<div class="card">' +
+        '<div class="profile-head">' +
+          '<h2>' + (p.name || '(name not found)') + '</h2>' +
+          '<span class="badge badge-status">' + (p.currentStatus || '—') + '</span>' +
+          '<span class="badge ' + badgeClass + '">' + p.academicHealth + '</span>' +
+          dangerHtml +
+        '</div>' +
+        '<p class="hint">Enrollment: ' + p.enrollment + ' · Average CGPA: ' + avgText + '</p>' +
+      '</div>' +
+
+      '<div class="stat-grid">' +
+        '<div class="stat-card"><div class="stat-val">' + avgText + '</div><div class="stat-lbl">Average CGPA</div></div>' +
+        '<div class="stat-card"><div class="stat-val">' + semText + '</div><div class="stat-lbl">Current Semester</div></div>' +
+        '<div class="stat-card"><div class="stat-val">' + sessionText + '</div><div class="stat-lbl">Session</div></div>' +
+        '<div class="stat-card"><div class="stat-val">' + p.activeATKT + '</div><div class="stat-lbl">Active ATKT</div></div>' +
+        '<div class="stat-card"><div class="stat-val">' + p.totalATKT + '</div><div class="stat-lbl">Total ATKT</div></div>' +
+        '<div class="stat-card"><div class="stat-val stat-val-sm">' + p.academicHealth + '</div><div class="stat-lbl">Academic Health</div></div>' +
+      '</div>' +
+
+      '<div class="card">' +
+        '<div class="card-head">Semester CGPA Overview</div>' +
+        '<div class="cgpa-grid">' + cgpaCells + '</div>' +
+      '</div>' +
+
+      '<div class="charts-row">' +
+        '<div class="card">' +
+          '<div class="card-head">CGPA Growth</div>' +
+          buildLineChart(p.cgpa) +
+        '</div>' +
+        '<div class="card">' +
+          '<div class="card-head">ATKT Status</div>' +
+          buildDoughnut(p.activeATKT, p.totalATKT) +
+        '</div>' +
+      '</div>' +
+
+      '<div class="card">' +
+        '<div class="card-head">📋 Auto-Recommendations</div>' +
+        '<div class="rec-panel">' + recItems + '</div>' +
+      '</div>';
+
+    document.getElementById('profileContent').innerHTML = html;
+  }
+
+  function buildLineChart(cgpa) {
+    var W = 460, H = 260, padL = 40, padR = 20, padT = 20, padB = 40;
+    var plotW = W - padL - padR, plotH = H - padT - padB;
+    var maxV = 10;
+    var pts = [];
+    for (var i = 0; i < 6; i++) {
+      var raw = cgpa[i];
+      var x = padL + (plotW / 5) * i;
+      if (raw === '' || raw === null || raw === undefined || isNaN(parseFloat(raw))) {
+        pts.push({ x: x, y: null, sem: i + 1, val: null });
+      } else {
+        var val = parseFloat(raw);
+        var y = padT + plotH - (val / maxV) * plotH;
+        pts.push({ x: x, y: y, sem: i + 1, val: val });
+      }
+    }
+
+    var grid = '';
+    for (var g = 0; g <= 5; g++) {
+      var gy = padT + (plotH / 5) * g;
+      var label = (maxV - g * 2);
+      grid += '<line x1="' + padL + '" y1="' + gy + '" x2="' + (W - padR) + '" y2="' + gy +
+        '" stroke="#e2e8f0" stroke-width="1"/>' +
+        '<text x="' + (padL - 8) + '" y="' + (gy + 4) + '" font-size="10" fill="#6b7280" text-anchor="end">' + label + '</text>';
+    }
+
+    var path = '';
+    var bars = '';
+    var dots = '';
+    var prev = null;
+    for (var k = 0; k < pts.length; k++) {
+      var pt = pts[k];
+      if (pt.val !== null) {
+        var barH = (pt.val / maxV) * plotH;
+        bars += '<rect x="' + (pt.x - 10) + '" y="' + (padT + plotH - barH) + '" width="20" height="' + barH +
+          '" rx="4" fill="#1b8a4b" opacity="0.18"/>';
+        dots += '<circle cx="' + pt.x + '" cy="' + pt.y + '" r="4" fill="#1b8a4b"/>' +
+          '<text x="' + pt.x + '" y="' + (pt.y - 9) + '" font-size="10" fill="#146e3b" text-anchor="middle" font-weight="700">' + pt.val + '</text>';
+        if (prev !== null) {
+          path += (path === '' ? 'M' : 'L') + prev.x + ',' + prev.y + ' L' + pt.x + ',' + pt.y + ' ';
+        }
+        prev = pt;
+      }
+      dots += '<text x="' + pt.x + '" y="' + (H - 14) + '" font-size="10" fill="#6b7280" text-anchor="middle">S' + pt.sem + '</text>';
+    }
+    var line = path ? '<path d="' + path + '" fill="none" stroke="#1b8a4b" stroke-width="2.5" stroke-linejoin="round"/>' : '';
+    var empty = (prev === null) ? '<text x="' + (W / 2) + '" y="' + (H / 2) + '" font-size="13" fill="#9ca3af" text-anchor="middle">No CGPA data</text>' : '';
+
+    return '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" preserveAspectRatio="xMidYMid meet">' +
+      grid + bars + line + dots + empty + '</svg>';
+  }
+
+  function buildDoughnut(active, total) {
+  var W = 260, H = 280, cx = 130, cy = 120, rOuter = 84, rInner = 50;
+  var cleared = Math.max(total - active, 0);
+
+  function ring(color) {
+    return '<circle cx="' + cx + '" cy="' + cy + '" r="' + ((rOuter + rInner) / 2) +
+      '" fill="none" stroke="' + color + '" stroke-width="' + (rOuter - rInner) + '"/>';
+  }
+
+  if (total === 0) {
+    return '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%">' +
+      ring('#e8e4dc') +
+      '<text x="' + cx + '" y="' + (cy + 4) + '" font-size="13" fill="#8a94a6" text-anchor="middle">No ATKT</text>' +
+      '</svg>';
+  }
+
+  var segs = [
+    { label: 'Active', value: active, color: '#b3402f' },
+    { label: 'Cleared', value: cleared, color: '#1f6b4a' }
+  ];
+
+  var nonZero = segs.filter(function (s) { return s.value > 0; });
+  var svgInner = '';
+
+  if (nonZero.length === 1) {
+    svgInner = ring(nonZero[0].color);
+  } else {
+    var start = -Math.PI / 2;
+    for (var i = 0; i < segs.length; i++) {
+      var frac = segs[i].value / total;
+      if (frac <= 0) continue;
+      var end = start + frac * 2 * Math.PI;
+      var x1 = cx + rOuter * Math.cos(start), y1 = cy + rOuter * Math.sin(start);
+      var x2 = cx + rOuter * Math.cos(end), y2 = cy + rOuter * Math.sin(end);
+      var ix2 = cx + rInner * Math.cos(end), iy2 = cy + rInner * Math.sin(end);
+      var ix1 = cx + rInner * Math.cos(start), iy1 = cy + rInner * Math.sin(start);
+      var large = frac > 0.5 ? 1 : 0;
+      svgInner += '<path d="M' + x1 + ',' + y1 +
+        ' A' + rOuter + ',' + rOuter + ' 0 ' + large + ',1 ' + x2 + ',' + y2 +
+        ' L' + ix2 + ',' + iy2 +
+        ' A' + rInner + ',' + rInner + ' 0 ' + large + ',0 ' + ix1 + ',' + iy1 +
+        ' Z" fill="' + segs[i].color + '"/>';
+      start = end;
+    }
+  }
+
+  return '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%">' +
+    svgInner +
+    '<text x="' + cx + '" y="' + (cy - 2) + '" font-size="24" font-weight="700" fill="#0f1419" text-anchor="middle" font-family="Fraunces, serif">' + total + '</text>' +
+    '<text x="' + cx + '" y="' + (cy + 16) + '" font-size="10" fill="#8a94a6" text-anchor="middle">Total ATKT</text>' +
+    '<rect x="46" y="' + (H - 36) + '" width="12" height="12" rx="2" fill="#b3402f"/>' +
+    '<text x="64" y="' + (H - 26) + '" font-size="11" fill="#3a4250">Active (' + active + ')</text>' +
+    '<rect x="150" y="' + (H - 36) + '" width="12" height="12" rx="2" fill="#1f6b4a"/>' +
+    '<text x="168" y="' + (H - 26) + '" font-size="11" fill="#3a4250">Cleared (' + cleared + ')</text>' +
+    '</svg>';
+}
+</script>
